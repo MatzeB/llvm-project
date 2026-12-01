@@ -69,6 +69,9 @@ struct Config {
   std::optional<CodeModel::Model> CodeModel;
   CodeGenOptLevel CGOptLevel = CodeGenOptLevel::Default;
   CodeGenFileType CGFileType = CodeGenFileType::ObjectFile;
+
+  /// External executable that replaces native code generation for each LTO task.
+  std::string CodeGenExecutable;
   unsigned OptLevel = 2;
   bool VerifyEach = false;
   bool DisableVerify = false;

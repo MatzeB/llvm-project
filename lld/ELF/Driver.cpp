@@ -1441,6 +1441,12 @@ static void readConfigs(Ctx &ctx, opt::InputArgList &args) {
 #endif
   ctx.arg.discard = getDiscard(args);
   ctx.arg.dtltoDistributor = args.getLastArgValue(OPT_thinlto_distributor_eq);
+  ctx.arg.ltoCodeGenExecutable =
+      args.getLastArgValue(OPT_lto_codegen_executable);
+  if (!ctx.arg.ltoCodeGenExecutable.empty() &&
+      !ctx.arg.dtltoDistributor.empty())
+    ErrAlways(ctx) << "--lto-codegen-executable is unsupported with "
+                      "--thinlto-distributor";
   ctx.arg.dtltoDistributorArgs =
       args::getStrings(args, OPT_thinlto_distributor_arg);
   ctx.arg.dtltoCompiler = args.getLastArgValue(OPT_thinlto_remote_compiler_eq);

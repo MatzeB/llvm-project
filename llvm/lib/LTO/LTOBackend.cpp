@@ -21,6 +21,7 @@
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/CGData/CodeGenData.h"
+#include "llvm/CodeGen/ExternalCodeGen.h"
 #include "llvm/IR/LLVMRemarkStreamer.h"
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/PassManager.h"
@@ -45,6 +46,7 @@
 #include "llvm/Transforms/IPO/WholeProgramDevirt.h"
 #include "llvm/Transforms/Utils/FunctionImportUtils.h"
 #include "llvm/Transforms/Utils/SplitModule.h"
+#include <mutex>
 #include <optional>
 
 using namespace llvm;
@@ -440,12 +442,18 @@ bool lto::opt(const Config &Conf, TargetMachine *TM, unsigned Task, Module &Mod,
   return !Conf.PostOptModuleHook || Conf.PostOptModuleHook(Task, Mod);
 }
 
-static void codegen(const Config &Conf, TargetMachine *TM,
-                    AddStreamFn AddStream, unsigned Task, Module &Mod,
-                    const ModuleSummaryIndex &CombinedIndex) {
+static Error codegen(const Config &Conf, TargetMachine *TM,
+                     AddStreamFn AddStream, unsigned Task, Module &Mod,
+                     const ModuleSummaryIndex &CombinedIndex) {
   llvm::TimeTraceScope timeScope("codegen");
   if (Conf.PreCodeGenModuleHook && !Conf.PreCodeGenModuleHook(Task, Mod))
-    return;
+    return Error::success();
+
+  if (!Conf.CodeGenExecutable.empty() &&
+      (!Conf.SplitDwarfFile.empty() || !Conf.SplitDwarfOutput.empty() ||
+       !Conf.DwoDir.empty()))
+    return createStringError(
+        "external code generator: split DWARF is unsupported");
 
   if (EmbedBitcode == LTOBitcodeEmbedding::EmbedOptimized)
     llvm::embedBitcodeInModule(Mod, llvm::MemoryBufferRef(),
@@ -467,6 +475,13 @@ static void codegen(const Config &Conf, TargetMachine *TM,
     report_fatal_error(std::move(Err));
   std::unique_ptr<CachedFileStream> &Stream = *StreamOrErr;
   TM->Options.ObjectFilenameForDebug = Stream->ObjectPathName;
+
+  if (!Conf.CodeGenExecutable.empty()) {
+    if (Error E = runExternalCodeGen(Conf.CodeGenExecutable, Mod, *TM,
+                                     Conf.CGFileType, *Stream->OS))
+      return joinErrors(std::move(E), Stream->abort());
+    return Stream->commit();
+  }
 
   std::unique_ptr<ToolOutputFile> DwoOut;
   if (!DwoFile.empty()) {
@@ -495,7 +510,7 @@ static void codegen(const Config &Conf, TargetMachine *TM,
         DwoOut->keep();
       if (Error Err = Stream->commit())
         report_fatal_error(std::move(Err));
-      return;
+      return Error::success();
     }
   }
 
@@ -509,14 +524,17 @@ static void codegen(const Config &Conf, TargetMachine *TM,
 
   if (Error Err = Stream->commit())
     report_fatal_error(std::move(Err));
+  return Error::success();
 }
 
-static void splitCodeGen(const Config &C, TargetMachine *TM,
-                         AddStreamFn AddStream,
-                         unsigned ParallelCodeGenParallelismLevel, Module &Mod,
-                         const ModuleSummaryIndex &CombinedIndex) {
+static Error splitCodeGen(const Config &C, TargetMachine *TM,
+                          AddStreamFn AddStream,
+                          unsigned ParallelCodeGenParallelismLevel, Module &Mod,
+                          const ModuleSummaryIndex &CombinedIndex) {
   DefaultThreadPool CodegenThreadPool(
       heavyweight_hardware_concurrency(ParallelCodeGenParallelismLevel));
+  std::mutex ErrorsMutex;
+  Error Errors = Error::success();
   unsigned ThreadCount = 0;
   const Target *T = &TM->getTarget();
 
@@ -545,8 +563,11 @@ static void splitCodeGen(const Config &C, TargetMachine *TM,
               std::unique_ptr<TargetMachine> TM =
                   createTargetMachine(C, T, *MPartInCtx);
 
-              codegen(C, TM.get(), AddStream, ThreadId, *MPartInCtx,
-                      CombinedIndex);
+              if (Error E = codegen(C, TM.get(), AddStream, ThreadId,
+                                    *MPartInCtx, CombinedIndex)) {
+                std::lock_guard Lock(ErrorsMutex);
+                Errors = joinErrors(std::move(Errors), std::move(E));
+              }
             },
             // Pass BC using std::move to ensure that it get moved rather than
             // copied into the thread's context.
@@ -564,6 +585,7 @@ static void splitCodeGen(const Config &C, TargetMachine *TM,
   // variables, we need to wait for the worker threads to terminate before we
   // can leave the function scope.
   CodegenThreadPool.wait();
+  return Errors;
 }
 
 static Expected<const Target *> initAndLookupTarget(const Config &C,
@@ -610,13 +632,10 @@ Error lto::backend(const Config &C, AddStreamFn AddStream,
       return Error::success();
   }
 
-  if (ParallelCodeGenParallelismLevel == 1) {
-    codegen(C, TM.get(), AddStream, 0, Mod, CombinedIndex);
-  } else {
-    splitCodeGen(C, TM.get(), AddStream, ParallelCodeGenParallelismLevel, Mod,
-                 CombinedIndex);
-  }
-  return Error::success();
+  if (ParallelCodeGenParallelismLevel == 1)
+    return codegen(C, TM.get(), AddStream, 0, Mod, CombinedIndex);
+  return splitCodeGen(C, TM.get(), AddStream, ParallelCodeGenParallelismLevel,
+                      Mod, CombinedIndex);
 }
 
 static void dropDeadSymbols(Module &Mod, const GVSummaryMapTy &DefinedGlobals,
@@ -679,7 +698,8 @@ Error lto::thinBackend(const Config &Conf, unsigned Task, AddStreamFn AddStream,
   if (CodeGenOnly) {
     // If CodeGenOnly is set, we only perform code generation and skip
     // optimization. This value may differ from Conf.CodeGenOnly.
-    codegen(Conf, TM.get(), AddStream, Task, Mod, CombinedIndex);
+    if (Error E = codegen(Conf, TM.get(), AddStream, Task, Mod, CombinedIndex))
+      return E;
     return finalizeOptimizationRemarks(std::move(DiagnosticOutputFile));
   }
 
@@ -702,7 +722,8 @@ Error lto::thinBackend(const Config &Conf, unsigned Task, AddStreamFn AddStream,
         if (IRAddStream)
           cgdata::saveModuleForTwoRounds(Mod, Task, IRAddStream);
 
-        codegen(Conf, TM, AddStream, Task, Mod, CombinedIndex);
+        if (Error E = codegen(Conf, TM, AddStream, Task, Mod, CombinedIndex))
+          return E;
         return finalizeOptimizationRemarks(std::move(DiagnosticOutputFile));
       };
 

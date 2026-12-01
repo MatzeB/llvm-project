@@ -4560,6 +4560,11 @@ def fplugin_EQ : Joined<["-"], "fplugin=">, Group<f_Group>,
 def fplugin_arg : Joined<["-"], "fplugin-arg-">,
   MetaVarName<"<name>-<arg>">, Flags<[NoArgumentUnused]>,
   HelpText<"Pass <arg> to plugin <name>">;
+def fcodegen_executable_EQ : Joined<["-"], "fcodegen-executable=">,
+  Group<f_Group>, Visibility<[ClangOption, CC1Option]>,
+  MetaVarName<"<dsopath>">,
+  HelpText<"Replace native ELF code generation with an external executable">,
+  MarshallingInfoString<CodeGenOpts<"CodeGenExecutable">>;
 def fpass_plugin_EQ : Joined<["-"], "fpass-plugin=">,
   Group<f_Group>, Visibility<[ClangOption, CC1Option, FlangOption, FC1Option]>,
   MetaVarName<"<dsopath>">, Flags<[NoArgumentUnused]>,

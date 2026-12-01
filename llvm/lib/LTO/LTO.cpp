@@ -1352,6 +1352,10 @@ Error LTO::setupPassPlugins() {
 }
 
 Error LTO::run(AddStreamFn AddStream, FileCache Cache) {
+  // The executable may depend on external files or its environment.
+  if (!Conf.CodeGenExecutable.empty())
+    Cache = FileCache();
+
   // Call the base class cleanup() explicitly since run() may be invoked on a
   // derived LTO object.
   llvm::scope_exit CleanUp([this]() { LTO::cleanup(); });

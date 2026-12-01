@@ -644,6 +644,8 @@ def lto_emit_asm: FF<"lto-emit-asm">,
   HelpText<"Emit assembly code">;
 def lto_emit_llvm: FF<"lto-emit-llvm">,
   HelpText<"Emit LLVM-IR bitcode">;
+def lto_codegen_executable: JJ<"lto-codegen-executable=">, MetaVarName<"<path>">,
+  HelpText<"Replace LTO code generation with an external executable">;
 def lto_newpm_passes: JJ<"lto-newpm-passes=">,
   HelpText<"Passes to run during LTO">;
 def lto_O: JJ<"lto-O">, MetaVarName<"<opt-level>">,

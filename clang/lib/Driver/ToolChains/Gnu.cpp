@@ -15,6 +15,7 @@
 #include "Arch/RISCV.h"
 #include "Arch/Sparc.h"
 #include "Arch/SystemZ.h"
+#include "clang/Basic/CodeGenExecutable.h"
 #include "clang/Config/config.h" // for GCC_INSTALL_PREFIX
 #include "clang/Driver/CommonArgs.h"
 #include "clang/Driver/Compilation.h"
@@ -600,7 +601,21 @@ void tools::gnutools::Linker::ConstructJob(Compilation &C, const JobAction &JA,
   // ld.
   Args.addAllArgs(CmdArgs, {options::OPT_T});
 
-  const char *Exec = Args.MakeArgString(ToolChain.GetLinkerPath());
+  bool LinkerIsLLD;
+  const std::string LinkerPath = ToolChain.GetLinkerPath(&LinkerIsLLD);
+  if (ToolChain.getLTOMode(Args) != LTOK_None) {
+    if (const Arg *A = Args.getLastArg(options::OPT_fcodegen_executable_EQ)) {
+      if (LinkerIsLLD || llvm::sys::path::stem(LinkerPath) == "ld.lld" ||
+          llvm::sys::path::filename(LinkerPath) == "ld.lld")
+        CmdArgs.push_back(Args.MakeArgString(
+            Twine("--lto-codegen-executable=") +
+            resolveCodeGenExecutablePath(A->getValue(), D.ResourceDir)));
+      else
+        D.Diag(diag::err_drv_argument_only_allowed_with)
+            << A->getAsString(Args) << "-fuse-ld=lld";
+    }
+  }
+  const char *Exec = Args.MakeArgString(LinkerPath);
   C.addCommand(std::make_unique<Command>(JA, *this,
                                          ResponseFileSupport::AtFileCurCP(),
                                          Exec, CmdArgs, Inputs, Output));

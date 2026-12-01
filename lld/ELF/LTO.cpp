@@ -56,6 +56,7 @@ static std::string getThinLTOOutputFile(Ctx &ctx, StringRef modulePath) {
 
 static lto::Config createConfig(Ctx &ctx) {
   lto::Config c;
+  c.CodeGenExecutable = ctx.arg.ltoCodeGenExecutable.str();
   c.LibraryOptions = &ctx.arg.libraryOptions;
 
   // LLD supports the new relocations and address-significance tables.
@@ -349,20 +350,23 @@ SmallVector<std::unique_ptr<InputFile>, 0> BitcodeCompiler::compile() {
   // to cache native object files for ThinLTO incremental builds. If a path was
   // specified, configure LTO to use it as the cache directory.
   FileCache cache;
-  if (!ctx.arg.thinLTOCacheDir.empty())
+  if (!ctx.arg.thinLTOCacheDir.empty() && ctx.arg.ltoCodeGenExecutable.empty())
     cache = check(localCache("ThinLTO", "Thin", ctx.arg.thinLTOCacheDir,
                              createAddBufferFn(files, filenames),
                              !ctx.arg.dtltoDistributor.empty()));
 
-  if (!ctx.bitcodeFiles.empty())
-    checkError(ctx.e, ltoObj->run(
-                          [&](size_t task, const Twine &moduleName) {
-                            buf[task].first = moduleName.str();
-                            return std::make_unique<CachedFileStream>(
-                                std::make_unique<raw_svector_ostream>(
-                                    buf[task].second));
-                          },
-                          cache));
+  if (!ctx.bitcodeFiles.empty()) {
+    if (Error e = ltoObj->run(
+            [&](size_t task, const Twine &moduleName) {
+              buf[task].first = moduleName.str();
+              return std::make_unique<CachedFileStream>(
+                  std::make_unique<raw_svector_ostream>(buf[task].second));
+            },
+            cache)) {
+      checkError(ctx.e, std::move(e));
+      return {};
+    }
+  }
 
   // Emit empty index files for non-indexed files but not in single-module mode.
   if (ctx.arg.thinLTOModulesToCompile.empty()) {
@@ -389,7 +393,7 @@ SmallVector<std::unique_ptr<InputFile>, 0> BitcodeCompiler::compile() {
     return {};
   }
 
-  if (!ctx.arg.thinLTOCacheDir.empty())
+  if (!ctx.arg.thinLTOCacheDir.empty() && ctx.arg.ltoCodeGenExecutable.empty())
     check(
         pruneCache(ctx.arg.thinLTOCacheDir, ctx.arg.thinLTOCachePolicy, files));
 

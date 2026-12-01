@@ -567,6 +567,9 @@ public:
   /// List of dynamic shared object files to be loaded as pass plugins.
   std::vector<std::string> PassPlugins;
 
+  /// External executable that replaces native code generation.
+  std::string CodeGenExecutable;
+
   /// "<plugin>,<arg>" values of -fpass-plugin-arg=.
   std::vector<std::string> PassPluginArgs;
 

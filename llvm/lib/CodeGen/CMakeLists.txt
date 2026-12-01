@@ -80,6 +80,7 @@ add_llvm_component_library(LLVMCodeGen
   ExpandIRInsts.cpp
   ExpandPostRAPseudos.cpp
   ExpandReductions.cpp
+  ExternalCodeGen.cpp
   ExpandVectorPredication.cpp
   FaultMaps.cpp
   FEntryInserter.cpp
@@ -306,6 +307,8 @@ add_llvm_component_library(LLVMCodeGen
   CodeGenTypes
   Core
   MC
+  MCParser
+  Object
   ObjCARC
   Option
   ProfileData

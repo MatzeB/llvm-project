@@ -10,6 +10,7 @@
 #include "BackendConsumer.h"
 #include "CodeGenCLOptions.h"
 #include "LinkInModulesPass.h"
+#include "clang/Basic/CodeGenExecutable.h"
 #include "clang/Basic/CodeGenOptions.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticFrontend.h"
@@ -27,6 +28,7 @@
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/Bitcode/BitcodeWriterPass.h"
+#include "llvm/CodeGen/ExternalCodeGen.h"
 #include "llvm/CodeGen/MachineModuleInfo.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
 #include "llvm/Config/llvm-config.h"
@@ -1165,11 +1167,11 @@ void EmitAssemblyHelper::RunOptimizationPipeline(
     MPM.addPass(HipStdParAllocationInterpositionPass());
 
   // Add a verifier pass if requested. We don't have to do this if the action
-  // requires code generation because there will already be a verifier pass in
-  // the code-generation pipeline.
+  // uses the default code-generation pipeline, which runs its own verifier.
   // Since we already added a verifier pass above, this
   // might even not run the analysis, if previous passes caused no changes.
-  if (!actionRequiresCodeGen(Action) && CodeGenOpts.VerifyModule)
+  if (CodeGenOpts.VerifyModule && (!actionRequiresCodeGen(Action) ||
+                                   !CodeGenOpts.CodeGenExecutable.empty()))
     MPM.addPass(VerifierPass());
 
   if (Action == Backend_EmitBC || Action == Backend_EmitLL ||
@@ -1254,6 +1256,22 @@ void EmitAssemblyHelper::RunCodegenPipeline(
   // Normal mode, emit a .s or .o file by running the code generator. Note,
   // this also adds codegenerator level optimization passes.
   CodeGenFileType CGFT = getCodeGenFileType(Action);
+
+  if (!CodeGenOpts.CodeGenExecutable.empty()) {
+    if (!CodeGenOpts.SplitDwarfFile.empty() ||
+        !CodeGenOpts.SplitDwarfOutput.empty()) {
+      Diags.Report(diag::err_fe_backend_plugin)
+          << "external code generator: split DWARF is unsupported";
+      return;
+    }
+    const std::string Executable = resolveCodeGenExecutablePath(
+        CodeGenOpts.CodeGenExecutable, CI.getHeaderSearchOpts().ResourceDir);
+    TimeCodegenPasses([&] {
+      if (Error E = runExternalCodeGen(Executable, *TheModule, *TM, CGFT, *OS))
+        Diags.Report(diag::err_fe_backend_plugin) << toString(std::move(E));
+    });
+    return;
+  }
 
   if (!CodeGenOpts.SplitDwarfOutput.empty()) {
     DwoOS = openOutputFile(CodeGenOpts.SplitDwarfOutput);
@@ -1556,6 +1574,11 @@ void clang::emitBackendOutput(CompilerInstance &CI, CodeGenOptions &CGOpts,
 
   std::unique_ptr<llvm::Module> EmptyModule;
   if (!CGOpts.ThinLTOIndexFile.empty()) {
+    if (!CGOpts.CodeGenExecutable.empty() && actionRequiresCodeGen(Action)) {
+      Diags.Report(diag::err_fe_backend_plugin)
+          << "-fcodegen-executable= does not support distributed ThinLTO";
+      return;
+    }
     // FIXME(sandboxing): Figure out how to support distributed indexing.
     auto BypassSandbox = sys::sandbox::scopedDisable();
     // If we are performing a ThinLTO importing compile, load the function index

@@ -8293,6 +8293,8 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
     CmdArgs.push_back(Args.MakeArgString(Arg));
   }
 
+  Args.AddLastArg(CmdArgs, options::OPT_fcodegen_executable_EQ);
+
   // Forward -fpass-plugin=name.so to -cc1.
   for (const Arg *A : Args.filtered(options::OPT_fpass_plugin_EQ)) {
     CmdArgs.push_back(

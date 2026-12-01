@@ -6528,3 +6528,28 @@ The Visual C++ Toolset has a slightly more elaborate mechanism for detection.
 Strict aliasing (TBAA) is always off by default in clang-cl whereas in clang,
 strict aliasing is turned on by default for all optimization levels. For more
 details, see {ref}`Strict aliasing <strict_aliasing>`.
+
+## External code generation
+
+For ELF targets, `-fcodegen-executable=<path>` runs an external program on
+the complete textual LLVM IR module after IR optimization and before LLVM's
+code generation passes. Clang looks for relative paths under its resource
+directory first. Otherwise a path with a directory component is used as
+given, and a bare program name is searched for on `PATH`.
+
+The program receives `-mcmodel=<model>`, `-mrelocation-model=<model>`,
+`-mtls-dialect=gnu|gnu2`, and either `-femulated-tls` or
+`-fno-emulated-tls`, followed by the input `.ll` path and
+`-o <output>`. The module carries the target triple, data layout, and
+per-function attributes. The program should report errors on standard error
+and exit nonzero on failure.
+
+For assembly output Clang also passes `-S`. For object output the program may
+write assembly, which LLVM's integrated assembler converts to an object, or
+write a relocatable ELF object for the target directly. Clang creates private
+temporary paths for the input and output.
+
+With ELF LLD, Clang forwards the option for LTO links. For direct linker
+invocations, use `--lto-codegen-executable=<path>`. Each LTO backend task
+starts its own process, and ThinLTO bypasses the native object cache for
+these links. Distributed ThinLTO and split DWARF are unsupported.
