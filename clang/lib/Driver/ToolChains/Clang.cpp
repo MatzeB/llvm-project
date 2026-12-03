@@ -8293,7 +8293,15 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
     CmdArgs.push_back(Args.MakeArgString(Arg));
   }
 
-  Args.AddLastArg(CmdArgs, options::OPT_fcodegen_executable_EQ);
+  if (const Arg *A = Args.getLastArg(options::OPT_fcodegen_executable_EQ)) {
+    StringRef Name = A->getValue();
+    std::string Executable =
+        !Name.empty() && llvm::sys::path::filename(Name) == Name
+            ? getToolChain().GetProgramPath(A->getValue())
+            : Name.str();
+    CmdArgs.push_back(
+        Args.MakeArgString(Twine("-fcodegen-executable=") + Executable));
+  }
 
   // Forward -fpass-plugin=name.so to -cc1.
   for (const Arg *A : Args.filtered(options::OPT_fpass_plugin_EQ)) {

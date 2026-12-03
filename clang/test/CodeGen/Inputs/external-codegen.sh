@@ -19,5 +19,5 @@ if grep -q '@invalid_asm(' "$1"; then
 elif [ -n "${CODEGEN_OBJECT:-}" ]; then
   cp "$CODEGEN_OBJECT" "$3"
 else
-  printf '.text\n.globl from_executable\nfrom_executable:\n  retq\n' > "$3"
+  printf '.text\n.globl from_executable\nfrom_executable:\n  movq foo@GOTPCREL(%%rip), %%rax\n  retq\n' > "$3"
 fi

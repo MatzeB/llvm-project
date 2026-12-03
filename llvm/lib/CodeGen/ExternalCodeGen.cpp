@@ -13,6 +13,7 @@
 #include "llvm/BinaryFormat/Dwarf.h"
 #include "llvm/IR/Module.h"
 #include "llvm/MC/MCAsmBackend.h"
+#include "llvm/MC/MCAsmInfo.h"
 #include "llvm/MC/MCCodeEmitter.h"
 #include "llvm/MC/MCContext.h"
 #include "llvm/MC/MCObjectFileInfo.h"
@@ -20,6 +21,7 @@
 #include "llvm/MC/MCParser/MCAsmParser.h"
 #include "llvm/MC/MCParser/MCTargetAsmParser.h"
 #include "llvm/MC/MCStreamer.h"
+#include "llvm/MC/MCTargetOptions.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/Error.h"
@@ -77,19 +79,24 @@ static Error assemble(std::unique_ptr<MemoryBuffer> Assembly, const Module &M,
   const Target &T = TM.getTarget();
   const Triple &TT = TM.getTargetTriple();
   const auto &MRI = TM.getMCRegisterInfo();
-  const auto &MAI = TM.getMCAsmInfo();
   const auto &STI = TM.getMCSubtargetInfo();
   const auto *MCII = TM.getMCInstrInfo();
   if (!MCII)
     return backendError("target has no MC instruction info");
 
+  // MCContext reads its target options through MCAsmInfo. Use the same options
+  // for MCAsmInfo and the assembler backend, as the standalone assembler does.
+  const MCTargetOptions MCOpts = TM.Options.MCOptions;
+  std::unique_ptr<MCAsmInfo> MAI(T.createMCAsmInfo(MRI, TT, MCOpts));
+  if (!MAI)
+    return backendError("target has no MC assembly info");
+
   SourceMgr SrcMgr;
   SrcMgr.AddNewSourceBuffer(std::move(Assembly), SMLoc());
-  MCContext Ctx(TT, MAI, MRI, STI, &SrcMgr);
+  MCContext Ctx(TT, *MAI, MRI, STI, &SrcMgr);
   std::unique_ptr<MCObjectFileInfo> MOFI(T.createMCObjectFileInfo(
       Ctx, TM.isPositionIndependent(), TM.getCodeModel() == CodeModel::Large));
   Ctx.setObjectFileInfo(MOFI.get());
-  const auto &MCOpts = TM.Options.MCOptions;
   Ctx.setDwarfFormat((M.isDwarf64() || MCOpts.Dwarf64) ? dwarf::DWARF64
                                                        : dwarf::DWARF32);
   if (unsigned Version = M.getDwarfVersion())
@@ -104,7 +111,7 @@ static Error assemble(std::unique_ptr<MemoryBuffer> Assembly, const Module &M,
   std::unique_ptr<MCStreamer> Streamer(T.createMCObjectStreamer(
       TT, Ctx, std::move(Backend), std::move(Writer), std::move(Emitter), STI));
   std::unique_ptr<MCAsmParser> Parser(
-      createMCAsmParser(SrcMgr, Ctx, *Streamer, MAI));
+      createMCAsmParser(SrcMgr, Ctx, *Streamer, *MAI));
   std::unique_ptr<MCTargetAsmParser> TargetParser(
       T.createMCAsmParser(STI, *Parser, *MCII));
   if (!TargetParser)

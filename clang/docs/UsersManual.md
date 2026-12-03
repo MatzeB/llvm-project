@@ -6533,9 +6533,9 @@ details, see {ref}`Strict aliasing <strict_aliasing>`.
 
 For ELF targets, `-fcodegen-executable=<path>` runs an external program on
 the complete textual LLVM IR module after IR optimization and before LLVM's
-code generation passes. Clang looks for relative paths under its resource
-directory first. Otherwise a path with a directory component is used as
-given, and a bare program name is searched for on `PATH`.
+code generation passes. A bare executable name uses Clang's program search,
+which considers `-B`, toolchain program directories (including the compiler's
+installation directory), and `PATH`. Explicit paths are used as given.
 
 The program receives `-mcmodel=<model>`, `-mrelocation-model=<model>`,
 `-mtls-dialect=gnu|gnu2`, and either `-femulated-tls` or

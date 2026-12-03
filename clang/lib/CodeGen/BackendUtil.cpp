@@ -10,7 +10,6 @@
 #include "BackendConsumer.h"
 #include "CodeGenCLOptions.h"
 #include "LinkInModulesPass.h"
-#include "clang/Basic/CodeGenExecutable.h"
 #include "clang/Basic/CodeGenOptions.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticFrontend.h"
@@ -1264,10 +1263,9 @@ void EmitAssemblyHelper::RunCodegenPipeline(
           << "external code generator: split DWARF is unsupported";
       return;
     }
-    const std::string Executable = resolveCodeGenExecutablePath(
-        CodeGenOpts.CodeGenExecutable, CI.getHeaderSearchOpts().ResourceDir);
     TimeCodegenPasses([&] {
-      if (Error E = runExternalCodeGen(Executable, *TheModule, *TM, CGFT, *OS))
+      if (Error E = runExternalCodeGen(CodeGenOpts.CodeGenExecutable, *TheModule,
+                                      *TM, CGFT, *OS))
         Diags.Report(diag::err_fe_backend_plugin) << toString(std::move(E));
     });
     return;
