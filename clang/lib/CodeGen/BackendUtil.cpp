@@ -1257,16 +1257,19 @@ void EmitAssemblyHelper::RunCodegenPipeline(
   CodeGenFileType CGFT = getCodeGenFileType(Action);
 
   if (!CodeGenOpts.CodeGenExecutable.empty()) {
-    if (!CodeGenOpts.SplitDwarfFile.empty() ||
+    if (CGFT == CodeGenFileType::ObjectFile &&
         !CodeGenOpts.SplitDwarfOutput.empty()) {
-      Diags.Report(diag::err_fe_backend_plugin)
-          << "external code generator: split DWARF is unsupported";
-      return;
+      DwoOS = openOutputFile(CodeGenOpts.SplitDwarfOutput);
+      if (!DwoOS)
+        return;
     }
     TimeCodegenPasses([&] {
       if (Error E = runExternalCodeGen(CodeGenOpts.CodeGenExecutable, *TheModule,
-                                      *TM, CGFT, *OS))
+                                      *TM, CGFT, *OS,
+                                      DwoOS ? &DwoOS->os() : nullptr)) {
+        DwoOS.reset();
         Diags.Report(diag::err_fe_backend_plugin) << toString(std::move(E));
+      }
     });
     return;
   }

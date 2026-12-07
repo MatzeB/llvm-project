@@ -75,7 +75,8 @@ static const char *codeModelName(CodeModel::Model Model) {
 }
 
 static Error assemble(std::unique_ptr<MemoryBuffer> Assembly, const Module &M,
-                      const TargetMachine &TM, raw_pwrite_stream &OS) {
+                      const TargetMachine &TM, raw_pwrite_stream &OS,
+                      raw_pwrite_stream *DwoOS) {
   const Target &T = TM.getTarget();
   const Triple &TT = TM.getTargetTriple();
   const auto &MRI = TM.getMCRegisterInfo();
@@ -107,7 +108,8 @@ static Error assemble(std::unique_ptr<MemoryBuffer> Assembly, const Module &M,
   if (!Backend || !Emitter)
     return backendError("target cannot assemble to an object file");
 
-  auto Writer = Backend->createObjectWriter(OS);
+  auto Writer = DwoOS ? Backend->createDwoObjectWriter(OS, *DwoOS)
+                      : Backend->createObjectWriter(OS);
   std::unique_ptr<MCStreamer> Streamer(T.createMCObjectStreamer(
       TT, Ctx, std::move(Backend), std::move(Writer), std::move(Emitter), STI));
   std::unique_ptr<MCAsmParser> Parser(
@@ -122,10 +124,23 @@ static Error assemble(std::unique_ptr<MemoryBuffer> Assembly, const Module &M,
   return Error::success();
 }
 
+static Error checkELFObject(MemoryBufferRef Buffer, const Triple &TT) {
+  auto Object = object::ObjectFile::createObjectFile(Buffer);
+  if (!Object)
+    return backendError(Twine("invalid object: ") +
+                        toString(Object.takeError()));
+  if (!(*Object)->isELF() || !(*Object)->isRelocatableObject() ||
+      (*Object)->getArch() != TT.getArch() ||
+      (*Object)->isLittleEndian() != TT.isLittleEndian())
+    return backendError(
+        "output is not a relocatable ELF object for the target");
+  return Error::success();
+}
+
 Error llvm::runExternalCodeGen(StringRef Path, const Module &M,
                                const TargetMachine &TM,
-                               CodeGenFileType FileType,
-                               raw_pwrite_stream &OS) {
+                               CodeGenFileType FileType, raw_pwrite_stream &OS,
+                               raw_pwrite_stream *DwoOS) {
   const Triple &TT = TM.getTargetTriple();
   if (!TT.isOSBinFormatELF())
     return backendError("only ELF targets are supported");
@@ -175,6 +190,14 @@ Error llvm::runExternalCodeGen(StringRef Path, const Module &M,
   const bool RequireAssembly = FileType == CodeGenFileType::AssemblyFile;
   if (RequireAssembly)
     Args.push_back("-S");
+  const auto &DwoName = TM.Options.MCOptions.SplitDwarfFile;
+  if (!DwoName.empty())
+    Args.append({"-split-dwarf-file", DwoName});
+  SmallString<128> DwoPath(Directory);
+  if (DwoOS) {
+    sys::path::append(DwoPath, "output.dwo");
+    Args.append({"-split-dwarf-output", DwoPath});
+  }
   Args.append({IRPath, "-o", OutputPath});
 
   std::string Message;
@@ -195,21 +218,22 @@ Error llvm::runExternalCodeGen(StringRef Path, const Module &M,
 
   if (!(*Output)->getBuffer().starts_with("\177ELF")) {
     if (FileType == CodeGenFileType::ObjectFile)
-      return assemble(std::move(*Output), M, TM, OS);
+      return assemble(std::move(*Output), M, TM, OS, DwoOS);
   } else {
     if (RequireAssembly)
       return backendError(
           "executable returned an ELF object for assembly output");
-    auto Object =
-        object::ObjectFile::createObjectFile((*Output)->getMemBufferRef());
-    if (!Object)
-      return backendError(Twine("invalid object: ") +
-                          toString(Object.takeError()));
-    if (!(*Object)->isELF() || !(*Object)->isRelocatableObject() ||
-        (*Object)->getArch() != TT.getArch() ||
-        (*Object)->isLittleEndian() != TT.isLittleEndian())
-      return backendError(
-          "output is not a relocatable ELF object for the target");
+    if (Error E = checkELFObject((*Output)->getMemBufferRef(), TT))
+      return E;
+    if (DwoOS) {
+      auto Dwo = MemoryBuffer::getFile(DwoPath);
+      if (!Dwo)
+        return backendError(Twine("could not read executable DWO output: ") +
+                            Dwo.getError().message());
+      if (Error E = checkELFObject((*Dwo)->getMemBufferRef(), TT))
+        return createFileError("executable DWO output", std::move(E));
+      *DwoOS << (*Dwo)->getBuffer();
+    }
   }
 
   if (FileType != CodeGenFileType::Null)

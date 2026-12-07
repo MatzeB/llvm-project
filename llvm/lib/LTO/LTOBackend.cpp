@@ -449,12 +449,6 @@ static Error codegen(const Config &Conf, TargetMachine *TM,
   if (Conf.PreCodeGenModuleHook && !Conf.PreCodeGenModuleHook(Task, Mod))
     return Error::success();
 
-  if (!Conf.CodeGenExecutable.empty() &&
-      (!Conf.SplitDwarfFile.empty() || !Conf.SplitDwarfOutput.empty() ||
-       !Conf.DwoDir.empty()))
-    return createStringError(
-        "external code generator: split DWARF is unsupported");
-
   if (EmbedBitcode == LTOBitcodeEmbedding::EmbedOptimized)
     llvm::embedBitcodeInModule(Mod, llvm::MemoryBufferRef(),
                                /*EmbedBitcode*/ true,
@@ -476,15 +470,9 @@ static Error codegen(const Config &Conf, TargetMachine *TM,
   std::unique_ptr<CachedFileStream> &Stream = *StreamOrErr;
   TM->Options.ObjectFilenameForDebug = Stream->ObjectPathName;
 
-  if (!Conf.CodeGenExecutable.empty()) {
-    if (Error E = runExternalCodeGen(Conf.CodeGenExecutable, Mod, *TM,
-                                     Conf.CGFileType, *Stream->OS))
-      return joinErrors(std::move(E), Stream->abort());
-    return Stream->commit();
-  }
-
   std::unique_ptr<ToolOutputFile> DwoOut;
-  if (!DwoFile.empty()) {
+  if (!DwoFile.empty() && (Conf.CodeGenExecutable.empty() ||
+                           Conf.CGFileType == CodeGenFileType::ObjectFile)) {
     if (!Conf.DwoDir.empty())
       if (auto EC = llvm::sys::fs::create_directories(Conf.DwoDir))
         report_fatal_error(Twine("Failed to create directory ") + Conf.DwoDir +
@@ -495,6 +483,18 @@ static Error codegen(const Config &Conf, TargetMachine *TM,
     if (EC)
       report_fatal_error(Twine("Failed to open ") + DwoFile + ": " +
                          EC.message());
+  }
+
+  if (!Conf.CodeGenExecutable.empty()) {
+    if (Error E = runExternalCodeGen(Conf.CodeGenExecutable, Mod, *TM,
+                                    Conf.CGFileType, *Stream->OS,
+                                    DwoOut ? &DwoOut->os() : nullptr))
+      return joinErrors(std::move(E), Stream->abort());
+    if (Error E = Stream->commit())
+      return E;
+    if (DwoOut)
+      DwoOut->keep();
+    return Error::success();
   }
 
   const ModuleSummaryIndex *MSI =

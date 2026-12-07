@@ -23,7 +23,8 @@ class raw_pwrite_stream;
 LLVM_ABI Error runExternalCodeGen(StringRef Path, const Module &M,
                                   const TargetMachine &TM,
                                   CodeGenFileType FileType,
-                                  raw_pwrite_stream &OS);
+                                  raw_pwrite_stream &OS,
+                                  raw_pwrite_stream *DwoOS);
 } // namespace llvm
 
 #endif

@@ -6549,7 +6549,17 @@ write assembly, which LLVM's integrated assembler converts to an object, or
 write a relocatable ELF object for the target directly. Clang creates private
 temporary paths for the input and output.
 
+When split DWARF is enabled, the program receives `-split-dwarf-file <name>`
+before the input path. Use this name in the debug information. For object
+emission with a separate DWO file, the program also receives
+`-split-dwarf-output <path>`, a private temporary output path. An assembly
+producer writes both the skeleton and the split DWARF sections to its normal
+`-o` output. LLVM MC routes the `.dwo` sections into the sidecar when requested.
+An ELF producer writes a separate relocatable ELF file at the temporary path
+when supplied. In single mode the split sections stay in the primary ELF.
+Assembly-only output contains both sets of sections in one file.
+
 With ELF LLD, Clang forwards the option for LTO links. For direct linker
 invocations, use `--lto-codegen-executable=<path>`. Each LTO backend task
 starts its own process, and ThinLTO bypasses the native object cache for
-these links. Distributed ThinLTO and split DWARF are unsupported.
+these links. Distributed ThinLTO is unsupported.
