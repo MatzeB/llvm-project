@@ -11,12 +11,15 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/IR/TypeFinder.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Constant.h"
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/GlobalIFunc.h"
+#include "llvm/IR/GlobalObject.h"
 #include "llvm/IR/Instruction.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Metadata.h"
@@ -108,6 +111,17 @@ void TypeFinder::run(const Module &M, bool onlyNamed) {
   for (const auto &NMD : M.named_metadata())
     for (const auto *MDOp : NMD.operands())
       incorporateMDNode(MDOp);
+
+  // Global object attachments can reference constants that are unreachable
+  // from named metadata, such as a function's debug template arguments.
+  SmallVector<std::pair<unsigned, MDNode *>, 4> MDForObject;
+  for (const GlobalObject &GO :
+       concat<const GlobalObject>(M.global_objects(), M.ifuncs())) {
+    GO.getAllMetadata(MDForObject);
+    for (const auto &MD : MDForObject)
+      incorporateMDNode(MD.second);
+    MDForObject.clear();
+  }
 }
 
 void TypeFinder::clear() {
