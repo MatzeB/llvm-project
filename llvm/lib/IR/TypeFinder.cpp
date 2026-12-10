@@ -55,8 +55,39 @@ void TypeFinder::run(const Module &M, bool onlyNamed) {
   for (const auto &GI : M.ifuncs())
     incorporateType(GI.getValueType());
 
+  // Many locations differ only in line or column. Visit the metadata they
+  // reference without inserting every location into VisitedMetadata.
+  const DILocation *LastLoc = nullptr;
+  const Metadata *LastScope = nullptr;
+  const Metadata *LastInlinedAt = nullptr;
+  const Metadata *LastIRLayers = nullptr;
+  auto IncorporateDebugLoc = [&](const DILocation *Loc) {
+    if (!Loc || Loc == LastLoc)
+      return;
+    LastLoc = Loc;
+    const Metadata *Scope = Loc->getRawScope();
+    if (Scope && Scope != LastScope) {
+      LastScope = Scope;
+      if (const auto *Node = dyn_cast<MDNode>(Scope))
+        incorporateMDNode(Node);
+    }
+    if (const auto *InlinedAt =
+            dyn_cast_if_present<MDNode>(Loc->getRawInlinedAt());
+        InlinedAt && InlinedAt != LastInlinedAt) {
+      LastInlinedAt = InlinedAt;
+      incorporateMDNode(InlinedAt);
+    }
+    if (const auto *IRLayers =
+            dyn_cast_if_present<MDNode>(Loc->getRawIRLayers());
+        IRLayers && IRLayers != LastIRLayers) {
+      LastIRLayers = IRLayers;
+      incorporateMDNode(IRLayers);
+    }
+  };
+
   // Get types from functions.
   SmallVector<std::pair<unsigned, MDNode *>, 4> MDForInst;
+  const MDNode *LastVariable = nullptr;
   for (const Function &FI : M) {
     incorporateType(FI.getFunctionType());
     incorporateAttributes(FI.getAttributes());
@@ -70,14 +101,16 @@ void TypeFinder::run(const Module &M, bool onlyNamed) {
 
     for (const BasicBlock &BB : FI)
       for (const Instruction &I : BB) {
-        // Incorporate the type of the instruction.
-        incorporateType(I.getType());
+        // Leaf types other than structs cannot introduce any struct types.
+        Type *Ty = I.getType();
+        if (Ty->getNumContainedTypes() || isa<StructType>(Ty))
+          incorporateType(Ty);
 
-        // Incorporate non-instruction operand types. (We are incorporating all
-        // instructions with this loop.)
+        // Other instructions are handled by this loop. Of the remaining
+        // operands, only constants and metadata can introduce more types.
         for (const auto &O : I.operands())
-          if (&*O && !isa<Instruction>(&*O))
-            incorporateValue(&*O);
+          if (const Value *V = O.get(); V && isa<Constant, MetadataAsValue>(V))
+            incorporateValue(V);
 
         if (auto *GEP = dyn_cast<GetElementPtrInst>(&I))
           incorporateType(GEP->getSourceElementType());
@@ -87,16 +120,29 @@ void TypeFinder::run(const Module &M, bool onlyNamed) {
           incorporateAttributes(CB->getAttributes());
 
         // Incorporate types hiding in metadata.
-        I.getAllMetadataOtherThanDebugLoc(MDForInst);
-        for (const auto &MD : MDForInst)
-          incorporateMDNode(MD.second);
-        MDForInst.clear();
+        if (I.hasMetadataOtherThanDebugLoc()) {
+          I.getAllMetadataOtherThanDebugLoc(MDForInst);
+          for (const auto &MD : MDForInst)
+            incorporateMDNode(MD.second);
+          MDForInst.clear();
+        }
+        IncorporateDebugLoc(I.getDebugLoc());
 
-        // Incorporate types hiding in variable-location information.
+        // Visit the metadata and values referenced by debug records.
+        // DIExpression and DIAssignID have no metadata operands.
         for (const auto &Dbg : I.getDbgRecordRange()) {
-          // Pick out records that have Values.
+          IncorporateDebugLoc(Dbg.getDebugLoc());
+          if (const auto *Label = dyn_cast<DbgLabelRecord>(&Dbg)) {
+            incorporateMDNode(Label->getLabel());
+            continue;
+          }
           if (const DbgVariableRecord *DVI =
                   dyn_cast<DbgVariableRecord>(&Dbg)) {
+            const MDNode *Variable = DVI->getRawVariable();
+            if (Variable && Variable != LastVariable) {
+              LastVariable = Variable;
+              incorporateMDNode(Variable);
+            }
             for (Value *V : DVI->location_ops())
               incorporateValue(V);
             if (DVI->isDbgAssign()) {
@@ -172,25 +218,26 @@ void TypeFinder::incorporateValue(const Value *V) {
     return;
   }
 
-  if (!isa<Constant>(V) || isa<GlobalValue>(V)) return;
+  const auto *C = dyn_cast<Constant>(V);
+  if (!C || isa<GlobalValue>(C))
+    return;
+
+  Type *Ty = C->getType();
+  if (!C->getNumOperands() && !Ty->getNumContainedTypes() &&
+      !isa<StructType>(Ty))
+    return;
 
   // Already visited?
   if (!VisitedConstants.insert(V).second)
     return;
 
-  // Check this type.
-  incorporateType(V->getType());
+  incorporateType(Ty);
 
-  // If this is an instruction, we incorporate it separately.
-  if (isa<Instruction>(V))
-    return;
-
-  if (auto *GEP = dyn_cast<GEPOperator>(V))
+  if (auto *GEP = dyn_cast<GEPOperator>(C))
     incorporateType(GEP->getSourceElementType());
 
   // Look in operands for types.
-  const User *U = cast<User>(V);
-  for (const auto &I : U->operands())
+  for (const auto &I : C->operands())
     incorporateValue(&*I);
 }
 
