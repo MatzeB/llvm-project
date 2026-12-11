@@ -6,6 +6,17 @@ set -eu
 [ "$3" = "-mtls-dialect=gnu2" ]
 [ "$4" = "-fno-emulated-tls" ]
 shift 4
+section_flags=
+while true; do
+  case "$1" in
+    -function-sections|-data-sections|-unique-section-names=false)
+      section_flags="${section_flags:+$section_flags }$1"
+      shift
+      ;;
+    *) break ;;
+  esac
+done
+[ "$section_flags" = "${CODEGEN_SECTION_FLAGS:-}" ]
 if [ "$1" = "-S" ]; then
   shift
 fi

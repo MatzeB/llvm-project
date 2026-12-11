@@ -187,6 +187,13 @@ Error llvm::runExternalCodeGen(StringRef Path, const Module &M,
       TM.useTLSDESC() ? "-mtls-dialect=gnu2" : "-mtls-dialect=gnu",
       TM.useEmulatedTLS() ? "-femulated-tls" : "-fno-emulated-tls",
   };
+  if (TM.Options.FunctionSections)
+    Args.push_back("-function-sections");
+  if (TM.Options.DataSections)
+    Args.push_back("-data-sections");
+  if (!TM.Options.UniqueSectionNames)
+    Args.push_back("-unique-section-names=false");
+
   const bool RequireAssembly = FileType == CodeGenFileType::AssemblyFile;
   if (RequireAssembly)
     Args.push_back("-S");

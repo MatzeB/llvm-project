@@ -6544,6 +6544,10 @@ The program receives `-mcmodel=<model>`, `-mrelocation-model=<model>`,
 per-function attributes. The program should report errors on standard error
 and exit nonzero on failure.
 
+The program also receives `-function-sections` and `-data-sections` when
+the corresponding target options are enabled, and
+`-unique-section-names=false` when unique section names are disabled.
+
 For assembly output Clang also passes `-S`. For object output the program may
 write assembly, which LLVM's integrated assembler converts to an object, or
 write a relocatable ELF object for the target directly. Clang creates private

@@ -613,6 +613,9 @@ void tools::gnutools::Linker::ConstructJob(Compilation &C, const JobAction &JA,
                 : Name.str();
         CmdArgs.push_back(
             Args.MakeArgString(Twine("--lto-codegen-executable=") + Executable));
+        if (!Args.hasFlag(options::OPT_funique_section_names,
+                          options::OPT_fno_unique_section_names, true))
+          CmdArgs.push_back("-plugin-opt=-unique-section-names=false");
       } else {
         D.Diag(diag::err_drv_argument_only_allowed_with)
             << A->getAsString(Args) << "-fuse-ld=lld";
