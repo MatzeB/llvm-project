@@ -20,6 +20,9 @@ class Module;
 class TargetMachine;
 class raw_pwrite_stream;
 
+LLVM_ABI StringRef getCodeModelName(CodeModel::Model Model);
+LLVM_ABI StringRef getRelocationModelName(Reloc::Model Model);
+
 LLVM_ABI Error runExternalCodeGen(StringRef Path, const Module &M,
                                   const TargetMachine &TM,
                                   CodeGenFileType FileType,

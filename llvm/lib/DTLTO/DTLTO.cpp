@@ -17,6 +17,7 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/CodeGen/ExternalCodeGen.h"
 #include "llvm/LTO/LTO.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBufferRef.h"
@@ -109,7 +110,9 @@ LLVM_ABI Error lto::DTLTO::run(AddStreamFn AddStream, FileCache CacheParam) {
   scope_exit CleanUp([this]() { cleanup(); });
 
   AddStreamFunc = AddStream;
-  Cache = std::move(CacheParam);
+  // The cache key does not identify the external executable or its contents.
+  if (Conf.CodeGenExecutable.empty())
+    Cache = std::move(CacheParam);
   Conf.Dtlto = 1;
   UID = itostr(sys::Process::getProcessId());
 
@@ -171,10 +174,17 @@ Error lto::DTLTO::prepareDtltoJob(StringRef ModulePath, unsigned Task) {
   SString ImportsPathStr = ModulePath;
   ImportsPathStr += ".imports";
 
+  SString DwoPath;
+  if (!Conf.CodeGenExecutable.empty() && !Conf.DwoDir.empty()) {
+    DwoPath = Conf.DwoDir;
+    sys::path::append(DwoPath, itostr(Task) + ".dwo");
+  }
+
   Job &J = Jobs[Task - ThinLTOTaskOffset];
   J = {Task,
        ModulePath,
        Saver.save(ObjFilePath.str()),
+       Saver.save(DwoPath.str()),
        Saver.save(SummaryIndexPathStr.str()),
        Saver.save(ImportsPathStr.str()),
        ImportsFilesList[Task],
@@ -210,6 +220,66 @@ Error lto::DTLTO::prepareDtltoJob(StringRef ModulePath, unsigned Task) {
       addToCleanup(J.ImportsPath.str());
   }
   return Error::success();
+}
+
+void lto::DTLTO::addExternalCodeGenOptions() {
+  auto &Args = DistributorParams.CodegenOptions;
+  auto AddCC1Arg = [&](StringRef Arg) {
+    Args.push_back("-Xclang");
+    Args.push_back(Arg);
+  };
+  Args.push_back(
+      Saver.save("-fcodegen-executable=" + Twine(Conf.CodeGenExecutable)));
+  if (Conf.CodeModel)
+    AddCC1Arg(Saver.save("-mcmodel=" + getCodeModelName(*Conf.CodeModel)));
+  if (Conf.RelocModel) {
+    AddCC1Arg("-mrelocation-model");
+    AddCC1Arg(getRelocationModelName(*Conf.RelocModel));
+  }
+
+  const TargetOptions &Options = Conf.Options;
+  if (!Options.EmitAddrsig)
+    Args.push_back("-fno-addrsig");
+  if (Options.EnableTLSDESC)
+    AddCC1Arg("-enable-tlsdesc");
+  Args.push_back(Options.EmulatedTLS ? "-femulated-tls" : "-fno-emulated-tls");
+  if (!Options.UniqueSectionNames)
+    Args.push_back("-fno-unique-section-names");
+  if (!Options.UseInitArray)
+    Args.push_back("-fno-use-init-array");
+  if (Options.NoZerosInBSS)
+    Args.push_back("-fno-zero-initialized-in-bss");
+  if (Options.EmitStackSizeSection)
+    Args.push_back("-fstack-size-section");
+  if (Options.BBAddrMap)
+    AddCC1Arg("-fbasic-block-address-map");
+  if (Options.UniqueBasicBlockSectionNames)
+    Args.push_back("-funique-basic-block-section-names");
+  if (Options.EmitCallGraphSection)
+    Args.push_back("-fexperimental-call-graph-section");
+  if (Options.SeparateNamedSections)
+    Args.push_back("-fseparate-named-sections");
+  if (Options.EnableStaticDataPartitioning)
+    Args.push_back("-fpartition-static-data-sections");
+  if (Options.LoopAlignment)
+    Args.push_back(Saver.save("-falign-loops=" + Twine(Options.LoopAlignment)));
+
+  if (Options.BBSections == BasicBlockSection::All) {
+    Args.push_back("-fbasic-block-sections=all");
+  } else if (Options.BBSections == BasicBlockSection::List &&
+             Options.BBSectionsFuncListBuf) {
+    StringRef List = Options.BBSectionsFuncListBuf->getBufferIdentifier();
+    Args.push_back(Saver.save("-fbasic-block-sections=list=" + List));
+    DistributorParams.CommonInputs.insert(List);
+  }
+
+  for (StringRef Arg : Conf.MllvmArgs) {
+    if (Arg.starts_with("-x86-asm-syntax=") ||
+        Arg.starts_with("-function-splitting=")) {
+      Args.push_back("-mllvm");
+      Args.push_back(Arg);
+    }
+  }
 }
 
 // Derive a set of Clang options that will be shared/common for all DTLTO
@@ -251,6 +321,9 @@ void lto::DTLTO::buildCommonRemoteCompilerOptions() {
   // We don't know which of options will be used by Clang.
   Ops.push_back("-Wno-unused-command-line-argument");
 
+  if (!C.CodeGenExecutable.empty())
+    addExternalCodeGenOptions();
+
   // Forward any supplied options.
   if (!DistributorParams.RemoteCompilerArgs.empty())
     for (auto &a : DistributorParams.RemoteCompilerArgs)
@@ -282,6 +355,11 @@ Error lto::DTLTO::performCodegen() {
     return Error::success();
   // Build common remote compiler options.
   buildCommonRemoteCompilerOptions();
+
+  if (!Conf.CodeGenExecutable.empty() && !Conf.DwoDir.empty())
+    if (std::error_code EC = sys::fs::create_directories(Conf.DwoDir))
+      return createStringError(EC, "cannot create split DWARF directory '%s'",
+                               Conf.DwoDir.c_str());
 
   DistributionDriver Distributor(DistributorParams, Jobs, SaveTemps,
                                  [&](StringRef S) { addToCleanup(S); });

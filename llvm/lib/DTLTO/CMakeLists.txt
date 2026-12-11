@@ -8,6 +8,7 @@ add_llvm_component_library(LLVMDTLTO
 
   LINK_COMPONENTS
   BinaryFormat
+  CodeGen
   Core
   LTO
   Object

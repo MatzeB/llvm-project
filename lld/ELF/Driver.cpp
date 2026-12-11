@@ -1443,10 +1443,6 @@ static void readConfigs(Ctx &ctx, opt::InputArgList &args) {
   ctx.arg.dtltoDistributor = args.getLastArgValue(OPT_thinlto_distributor_eq);
   ctx.arg.ltoCodeGenExecutable =
       args.getLastArgValue(OPT_lto_codegen_executable);
-  if (!ctx.arg.ltoCodeGenExecutable.empty() &&
-      !ctx.arg.dtltoDistributor.empty())
-    ErrAlways(ctx) << "--lto-codegen-executable is unsupported with "
-                      "--thinlto-distributor";
   ctx.arg.dtltoDistributorArgs =
       args::getStrings(args, OPT_thinlto_distributor_arg);
   ctx.arg.dtltoCompiler = args.getLastArgValue(OPT_thinlto_remote_compiler_eq);
@@ -1859,9 +1855,14 @@ static void readConfigs(Ctx &ctx, opt::InputArgList &args) {
     parseClangOption(ctx, ctx.saver.save("-mcpu=" + StringRef(arg->getValue())),
                      arg->getSpelling());
 
-  for (opt::Arg *arg : args.filtered(OPT_plugin_opt_eq_minus))
-    parseClangOption(ctx, std::string("-") + arg->getValue(),
-                     arg->getSpelling());
+  for (opt::Arg *arg : args.filtered(OPT_plugin_opt_eq_minus)) {
+    StringRef value = ctx.saver.save(Twine("-") + arg->getValue());
+    parseClangOption(ctx, value, arg->getSpelling());
+    // Retain the spellings of library options that DTLTO forwards to Clang.
+    if (!ctx.arg.ltoCodeGenExecutable.empty() &&
+        !ctx.arg.dtltoDistributor.empty())
+      ctx.arg.mllvmOpts.push_back(value);
+  }
 
   // GCC collect2 passes -plugin-opt=path/to/lto-wrapper with an absolute or
   // relative path. Just ignore. If not ended with "lto-wrapper" (or

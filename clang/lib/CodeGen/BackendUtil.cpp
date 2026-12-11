@@ -1387,7 +1387,8 @@ runThinLTOBackend(CompilerInstance &CI, ModuleSummaryIndex *CombinedIndex,
   assert(OptLevelOrNone && "Invalid optimization level!");
   Conf.CGOptLevel = *OptLevelOrNone;
   Conf.OptLevel = CGOpts.OptimizationLevel;
-  initTargetOptions(CI, Diags, Conf.Options);
+  if (!initTargetOptions(CI, Diags, Conf.Options))
+    return;
   Conf.SampleProfile = std::move(SampleProfile);
   const cl::LibraryOptionsContext &LibraryOptions =
       M->getContext().getLibraryOptions();
@@ -1444,6 +1445,7 @@ runThinLTOBackend(CompilerInstance &CI, ModuleSummaryIndex *CombinedIndex,
     break;
   default:
     Conf.CGFileType = getCodeGenFileType(Action);
+    Conf.CodeGenExecutable = CGOpts.CodeGenExecutable;
     break;
   }
 
@@ -1457,9 +1459,7 @@ runThinLTOBackend(CompilerInstance &CI, ModuleSummaryIndex *CombinedIndex,
           ModuleToDefinedGVSummaries[M->getModuleIdentifier()],
           /*ModuleMap=*/nullptr, Conf.CodeGenOnly, /*BitcodeLibFuncs=*/{},
           /*IRAddStream=*/nullptr, CGOpts.CmdArgs)) {
-    handleAllErrors(std::move(E), [&](ErrorInfoBase &EIB) {
-      errs() << "Error running ThinLTO backend: " << EIB.message() << '\n';
-    });
+    Diags.Report(diag::err_fe_backend_plugin) << toString(std::move(E));
   }
 }
 
@@ -1575,11 +1575,6 @@ void clang::emitBackendOutput(CompilerInstance &CI, CodeGenOptions &CGOpts,
 
   std::unique_ptr<llvm::Module> EmptyModule;
   if (!CGOpts.ThinLTOIndexFile.empty()) {
-    if (!CGOpts.CodeGenExecutable.empty() && actionRequiresCodeGen(Action)) {
-      Diags.Report(diag::err_fe_backend_plugin)
-          << "-fcodegen-executable= does not support distributed ThinLTO";
-      return;
-    }
     // FIXME(sandboxing): Figure out how to support distributed indexing.
     auto BypassSandbox = sys::sandbox::scopedDisable();
     // If we are performing a ThinLTO importing compile, load the function index

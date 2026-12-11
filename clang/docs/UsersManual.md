@@ -6594,4 +6594,7 @@ Assembly-only output contains both sets of sections in one file.
 With ELF LLD, Clang forwards the option for LTO links. For direct linker
 invocations, use `--lto-codegen-executable=<path>`. Each LTO backend task
 starts its own process, and ThinLTO bypasses the native object cache for
-these links. Distributed ThinLTO is unsupported.
+these links. Standalone distributed backends accept `-fcodegen-executable`
+alongside `-fthinlto-index=` and run the executable after ThinLTO import and
+optimization. With LLD's `--thinlto-distributor=`, each worker must have
+access to the executable.

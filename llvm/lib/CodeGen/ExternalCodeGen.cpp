@@ -61,7 +61,7 @@ static Error writeExternalFile(StringRef Path, StringRef Contents) {
   return Error::success();
 }
 
-static const char *relocationModelName(Reloc::Model Model) {
+StringRef llvm::getRelocationModelName(Reloc::Model Model) {
   switch (Model) {
   case Reloc::Static:
     return "static";
@@ -79,7 +79,7 @@ static const char *relocationModelName(Reloc::Model Model) {
   llvm_unreachable("unknown relocation model");
 }
 
-static const char *codeModelName(CodeModel::Model Model) {
+StringRef llvm::getCodeModelName(CodeModel::Model Model) {
   switch (Model) {
   case CodeModel::Tiny:
     return "tiny";
@@ -196,10 +196,10 @@ Error llvm::runExternalCodeGen(StringRef Path, const Module &M,
   }
 
   const std::string CodeModelArg =
-      Twine("-mcmodel=").concat(codeModelName(TM.getCodeModel())).str();
+      Twine("-mcmodel=").concat(getCodeModelName(TM.getCodeModel())).str();
   const std::string RelocationArg =
       Twine("-mrelocation-model=")
-          .concat(relocationModelName(TM.getRelocationModel()))
+          .concat(getRelocationModelName(TM.getRelocationModel()))
           .str();
   SmallVector<StringRef, 32> Args = {
       *Executable,

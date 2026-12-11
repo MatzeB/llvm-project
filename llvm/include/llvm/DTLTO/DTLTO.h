@@ -152,6 +152,8 @@ public:
     StringRef ModuleID;
     // Native object path.
     StringRef NativeObjectPath;
+    // Split DWARF output path, if requested.
+    StringRef DwoPath;
     // Per-module summary index path.
     StringRef SummaryIndexPath;
     // Per-module imports list path.
@@ -254,6 +256,10 @@ private:
   /// \returns Error::success() on success, or an Error on manifest or
   /// distributor failure.
   Error performCodegen();
+
+  /// Translate the LTO target options used by the external code generator to
+  /// Clang options for the remote backend.
+  void addExternalCodeGenOptions();
 
   /// Adds compiled object files to the link for each non-cached job.
   ///

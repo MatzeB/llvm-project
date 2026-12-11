@@ -20,6 +20,13 @@ The command-line interface is as follows:
   Specifies the path to the compiler that the distributor process will use for
   backend compilations. The compiler invoked must match the version of LLD.
 
+- `--lto-codegen-executable=<path>`
+  Runs an external code generator on each worker after Clang imports and
+  optimizes the ThinLTO module. The executable must be available to the
+  worker's Clang at the specified path or via its program search path if given
+  as a bare name. With `--plugin-opt=dwo_dir=<dir>`, each job also returns its
+  task-numbered `.dwo` file to the linker host.
+
 - `--thinlto-distributor-arg=<arg>`
   Specifies `<arg>` on the command line when invoking the distributor.
   Can be specified multiple times.

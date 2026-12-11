@@ -70,7 +70,7 @@ Error lto::DistributionDriver::emitJson() {
         }
 
         SmallVector<StringRef, 2> Inputs;
-        SmallVector<StringRef, 1> Outputs;
+        SmallVector<StringRef, 2> Outputs;
 
         JOS.object([&]() {
           JOS.attributeArray("args", [&]() {
@@ -84,6 +84,18 @@ Error lto::DistributionDriver::emitJson() {
             JOS.value("-o");
             JOS.value(J.NativeObjectPath);
             Outputs.push_back(J.NativeObjectPath);
+
+            if (!J.DwoPath.empty()) {
+              JOS.value("-Xclang");
+              JOS.value("-split-dwarf-file");
+              JOS.value("-Xclang");
+              JOS.value(J.DwoPath);
+              JOS.value("-Xclang");
+              JOS.value("-split-dwarf-output");
+              JOS.value("-Xclang");
+              JOS.value(J.DwoPath);
+              Outputs.push_back(J.DwoPath);
+            }
           });
 
           // Add the bitcode files from which imports will be made. These do
