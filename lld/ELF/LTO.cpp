@@ -20,6 +20,7 @@
 #include "llvm/ADT/Twine.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
+#include "llvm/CodeGen/CommandFlags.h"
 #include "llvm/DTLTO/DTLTO.h"
 #include "llvm/LTO/Config.h"
 #include "llvm/LTO/LTO.h"
@@ -61,7 +62,8 @@ static lto::Config createConfig(Ctx &ctx) {
 
   // LLD supports the new relocations and address-significance tables.
   c.Options = getTargetOptions(ctx.arg.libraryOptions);
-  c.Options.EmitAddrsig = true;
+  c.Options.EmitAddrsig =
+      codegen::getExplicitAddrsig(ctx.arg.libraryOptions).value_or(true);
   for (StringRef C : ctx.arg.mllvmOpts)
     c.MllvmArgs.emplace_back(C.str());
 

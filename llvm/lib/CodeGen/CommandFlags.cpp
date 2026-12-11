@@ -106,6 +106,11 @@ codegen::getExplicitFunctionSections(const cl::LibraryOptionsContext &C) {
 }
 
 std::optional<bool>
+codegen::getExplicitAddrsig(const cl::LibraryOptionsContext &C) {
+  return toOptional(C.get<CodeGenToolOptions>().addrsig);
+}
+
+std::optional<bool>
 codegen::getExplicitEmulatedTLS(const cl::LibraryOptionsContext &C) {
   return toOptional(C.get<CodeGenToolOptions>().emulated_tls);
 }
@@ -176,7 +181,7 @@ codegen::getTargetOptions(const cl::LibraryOptionsContext &LibraryOptions,
   Options.VecLib = Opts.vector_library;
   Options.EmitStackSizeSection = Opts.stack_size_section;
   Options.EnableStaticDataPartitioning = Opts.partition_static_data_sections;
-  Options.EmitAddrsig = Opts.addrsig;
+  Options.EmitAddrsig = valueOr(Opts.addrsig, false);
   Options.EmitCallGraphSection = Opts.call_graph_section;
   Options.EmitCallSiteInfo = Opts.emit_call_site_info;
   Options.EnableDebugEntryValues = Opts.debug_entry_values;

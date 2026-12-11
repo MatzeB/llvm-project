@@ -616,6 +616,47 @@ void tools::gnutools::Linker::ConstructJob(Compilation &C, const JobAction &JA,
         if (!Args.hasFlag(options::OPT_funique_section_names,
                           options::OPT_fno_unique_section_names, true))
           CmdArgs.push_back("-plugin-opt=-unique-section-names=false");
+        if (!Args.hasFlag(options::OPT_faddrsig, options::OPT_fno_addrsig, true))
+          CmdArgs.push_back("-plugin-opt=-addrsig=false");
+        if (!Args.hasFlag(options::OPT_fuse_init_array,
+                          options::OPT_fno_use_init_array, true))
+          CmdArgs.push_back("-plugin-opt=-use-ctors");
+        if (!Args.hasFlag(options::OPT_fzero_initialized_in_bss,
+                          options::OPT_fno_zero_initialized_in_bss, true))
+          CmdArgs.push_back("-plugin-opt=-nozero-initialized-in-bss");
+        if (Args.hasFlag(options::OPT_fseparate_named_sections,
+                         options::OPT_fno_separate_named_sections, false))
+          CmdArgs.push_back("-plugin-opt=-separate-named-sections");
+        if (Args.hasFlag(options::OPT_funique_basic_block_section_names,
+                         options::OPT_fno_unique_basic_block_section_names,
+                         false))
+          CmdArgs.push_back("--lto-unique-basic-block-section-names");
+        bool BBAddrMap =
+            Args.hasFlag(options::OPT_fbasic_block_address_map,
+                         options::OPT_fno_basic_block_address_map, false);
+        if (const Arg *BB =
+                Args.getLastArg(options::OPT_fbasic_block_sections_EQ)) {
+          StringRef Sections = BB->getValue();
+          if (Sections == "labels")
+            BBAddrMap = true;
+          else {
+            Sections.consume_front("list=");
+            CmdArgs.push_back(Args.MakeArgString(
+                Twine("--lto-basic-block-sections=") + Sections));
+          }
+        }
+        if (BBAddrMap)
+          CmdArgs.push_back("--lto-basic-block-address-map");
+        if (const Arg *Align = Args.getLastArg(options::OPT_falign_loops_EQ)) {
+          unsigned Value;
+          if (!StringRef(Align->getValue()).getAsInteger(10, Value) && Value &&
+              Value <= 65536 && !(Value & (Value - 1)))
+            CmdArgs.push_back(Args.MakeArgString(
+                Twine("-plugin-opt=-align-loops=") + Twine(Value)));
+        }
+        if (ToolChain.getTriple().isX86() &&
+            Args.getLastArgValue(options::OPT_masm_EQ) == "intel")
+          CmdArgs.push_back("-plugin-opt=-x86-asm-syntax=intel");
       } else {
         D.Diag(diag::err_drv_argument_only_allowed_with)
             << A->getAsString(Args) << "-fuse-ld=lld";

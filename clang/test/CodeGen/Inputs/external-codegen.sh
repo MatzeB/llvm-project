@@ -17,6 +17,39 @@ while true; do
   esac
 done
 [ "$section_flags" = "${CODEGEN_SECTION_FLAGS:-}" ]
+addrsig=0
+seen_list=
+seen_report=
+extra_flags=
+while true; do
+  case "$1" in
+    -addrsig) addrsig=1 ;;
+    -basic-block-sections=all)
+      extra_flags="${extra_flags:+$extra_flags }$1"
+      ;;
+    -basic-block-sections=*)
+      list=${1#*=}
+      [ "$list" != "$CODEGEN_BB_LIST" ]
+      cmp "$CODEGEN_BB_LIST" "$list"
+      seen_list=$CODEGEN_BB_LIST
+      ;;
+    -stack-usage-file=*)
+      report=${1#*=}
+      [ "$report" != "$CODEGEN_STACK_USAGE" ]
+      seen_report=$CODEGEN_STACK_USAGE
+      printf 'f\t32\tstatic\n' > "$report"
+      ;;
+    -use-ctors|-nozero-initialized-in-bss|-stack-size-section|-basic-block-address-map|-unique-basic-block-section-names|-call-graph-section|-separate-named-sections|-partition-static-data-sections|-x86-asm-syntax=intel|-function-splitting=all|-align-loops=64)
+      extra_flags="${extra_flags:+$extra_flags }$1"
+      ;;
+    *) break ;;
+  esac
+  shift
+done
+[ "$addrsig" = "${CODEGEN_EXPECT_ADDRSIG:-$addrsig}" ]
+[ "$seen_list" = "${CODEGEN_BB_LIST:-}" ]
+[ "$seen_report" = "${CODEGEN_STACK_USAGE:-}" ]
+[ "$extra_flags" = "${CODEGEN_EXTRA_FLAGS:-}" ]
 if [ "$1" = "-S" ]; then
   shift
 fi

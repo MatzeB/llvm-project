@@ -10,7 +10,7 @@ include "llvm/Option/LibraryOptions.td"
 
 def CodeGenToolOptions : OptionsStruct;
 
-defm : BoolField<"addrsig", "false",
+defm : OptionalBoolField<"addrsig",
   "Emit an address-significance table">;
 defm : ValueField<"align-loops", "unsigned", "0",
   "Default alignment for loops">;

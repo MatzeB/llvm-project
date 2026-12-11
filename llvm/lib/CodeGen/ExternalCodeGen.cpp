@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/CodeGen/ExternalCodeGen.h"
+#include "CodeGenOptions.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/Twine.h"
@@ -30,6 +31,7 @@
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Support/SourceMgr.h"
+#include "llvm/Support/ToolOutputFile.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Target/TargetMachine.h"
 
@@ -38,6 +40,25 @@ using namespace llvm;
 static Error backendError(const Twine &Message) {
   return createStringError(inconvertibleErrorCode(),
                            Twine("external code generator: ") + Message);
+}
+
+static Error writeExternalFile(StringRef Path, StringRef Contents) {
+  std::error_code EC;
+  ToolOutputFile File(Path, EC, sys::fs::OF_None);
+  if (EC)
+    return backendError(Twine("could not open ") + Path + ": " + EC.message());
+  File.os() << Contents;
+  if (Path == "-")
+    File.os().flush();
+  else
+    File.os().close();
+  if (File.os().has_error()) {
+    EC = File.os().error();
+    File.os().clear_error();
+    return backendError(Twine("could not write ") + Path + ": " + EC.message());
+  }
+  File.keep();
+  return Error::success();
 }
 
 static const char *relocationModelName(Reloc::Model Model) {
@@ -180,7 +201,7 @@ Error llvm::runExternalCodeGen(StringRef Path, const Module &M,
       Twine("-mrelocation-model=")
           .concat(relocationModelName(TM.getRelocationModel()))
           .str();
-  SmallVector<StringRef, 10> Args = {
+  SmallVector<StringRef, 32> Args = {
       *Executable,
       CodeModelArg,
       RelocationArg,
@@ -193,6 +214,78 @@ Error llvm::runExternalCodeGen(StringRef Path, const Module &M,
     Args.push_back("-data-sections");
   if (!TM.Options.UniqueSectionNames)
     Args.push_back("-unique-section-names=false");
+
+  const TargetOptions &Options = TM.Options;
+  if (Options.EmitAddrsig)
+    Args.push_back("-addrsig");
+  if (!Options.UseInitArray)
+    Args.push_back("-use-ctors");
+  if (Options.NoZerosInBSS)
+    Args.push_back("-nozero-initialized-in-bss");
+  if (Options.EmitStackSizeSection)
+    Args.push_back("-stack-size-section");
+  if (Options.BBAddrMap)
+    Args.push_back("-basic-block-address-map");
+  if (Options.UniqueBasicBlockSectionNames)
+    Args.push_back("-unique-basic-block-section-names");
+  if (Options.EmitCallGraphSection)
+    Args.push_back("-call-graph-section");
+  if (Options.SeparateNamedSections)
+    Args.push_back("-separate-named-sections");
+  if (Options.EnableStaticDataPartitioning)
+    Args.push_back("-partition-static-data-sections");
+  if (TT.isX86() && TM.getMCAsmInfo().getOutputAssemblerDialect() == 1)
+    Args.push_back("-x86-asm-syntax=intel");
+
+  const auto &CGOpts = cl::LibraryOptionsContext::get<CodeGenOptions>(
+      Options.MCOptions.LibraryOptions);
+  switch (CGOpts.function_splitting.value_or(Options.FunctionSplitting)) {
+  case FunctionSplittingMode::None:
+    Args.push_back("-function-splitting=none");
+    break;
+  case FunctionSplittingMode::All:
+    Args.push_back("-function-splitting=all");
+    break;
+  case FunctionSplittingMode::BBSectionsOnly:
+    break;
+  }
+
+  std::string LoopAlignmentArg;
+  if (Options.LoopAlignment) {
+    LoopAlignmentArg =
+        (Twine("-align-loops=") + Twine(Options.LoopAlignment)).str();
+    Args.push_back(LoopAlignmentArg);
+  }
+  std::string BBSectionsArg;
+  switch (Options.BBSections) {
+  case BasicBlockSection::None:
+    break;
+  case BasicBlockSection::All:
+    Args.push_back("-basic-block-sections=all");
+    break;
+  case BasicBlockSection::List: {
+    if (!Options.BBSectionsFuncListBuf)
+      return backendError("missing basic block sections list");
+    SmallString<128> ListPath(Directory);
+    sys::path::append(ListPath, "bb-sections.txt");
+    if (Error E = writeExternalFile(ListPath,
+                                    Options.BBSectionsFuncListBuf->getBuffer()))
+      return E;
+    BBSectionsArg = (Twine("-basic-block-sections=") + ListPath).str();
+    Args.push_back(BBSectionsArg);
+    break;
+  }
+  case BasicBlockSection::Preset:
+    return backendError("preset basic block sections are unsupported");
+  }
+
+  SmallString<128> StackUsagePath(Directory);
+  std::string StackUsageArg;
+  if (!Options.StackUsageFile.empty()) {
+    sys::path::append(StackUsagePath, "output.su");
+    StackUsageArg = (Twine("-stack-usage-file=") + StackUsagePath).str();
+    Args.push_back(StackUsageArg);
+  }
 
   const bool RequireAssembly = FileType == CodeGenFileType::AssemblyFile;
   if (RequireAssembly)
@@ -223,10 +316,18 @@ Error llvm::runExternalCodeGen(StringRef Path, const Module &M,
     return backendError(Twine("could not read executable output: ") +
                         Output.getError().message());
 
-  if (!(*Output)->getBuffer().starts_with("\177ELF")) {
-    if (FileType == CodeGenFileType::ObjectFile)
-      return assemble(std::move(*Output), M, TM, OS, DwoOS);
-  } else {
+  std::unique_ptr<MemoryBuffer> StackUsage;
+  if (!Options.StackUsageFile.empty()) {
+    auto Buffer = MemoryBuffer::getFile(StackUsagePath);
+    if (!Buffer)
+      return backendError(
+          Twine("could not read executable stack usage output: ") +
+          Buffer.getError().message());
+    StackUsage = std::move(*Buffer);
+  }
+
+  bool IsELF = (*Output)->getBuffer().starts_with("\177ELF");
+  if (IsELF) {
     if (RequireAssembly)
       return backendError(
           "executable returned an ELF object for assembly output");
@@ -243,7 +344,13 @@ Error llvm::runExternalCodeGen(StringRef Path, const Module &M,
     }
   }
 
-  if (FileType != CodeGenFileType::Null)
+  if (!IsELF && FileType == CodeGenFileType::ObjectFile) {
+    if (Error E = assemble(std::move(*Output), M, TM, OS, DwoOS))
+      return E;
+  } else if (FileType != CodeGenFileType::Null)
     OS << (*Output)->getBuffer();
+
+  if (StackUsage)
+    return writeExternalFile(Options.StackUsageFile, StackUsage->getBuffer());
   return Error::success();
 }

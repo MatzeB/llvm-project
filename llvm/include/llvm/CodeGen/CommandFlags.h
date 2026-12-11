@@ -69,6 +69,9 @@ LLVM_ABI std::optional<bool>
 getExplicitFunctionSections(const cl::LibraryOptionsContext &C);
 
 LLVM_ABI std::optional<bool>
+getExplicitAddrsig(const cl::LibraryOptionsContext &C);
+
+LLVM_ABI std::optional<bool>
 getExplicitEmulatedTLS(const cl::LibraryOptionsContext &C);
 
 enum SaveStatsMode { None, Cwd, Obj };

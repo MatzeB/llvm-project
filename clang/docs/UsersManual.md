@@ -6548,6 +6548,34 @@ The program also receives `-function-sections` and `-data-sections` when
 the corresponding target options are enabled, and
 `-unique-section-names=false` when unique section names are disabled.
 
+The following options are also passed when enabled or set to a non-default
+value. A backend can report an unsupported option on standard error and
+exit nonzero.
+
+| Setting | Argument |
+| --- | --- |
+| Address-significance table | `-addrsig` |
+| Legacy constructor and destructor sections | `-use-ctors` |
+| Keep zero-initialized data out of BSS | `-nozero-initialized-in-bss` |
+| Stack-size section | `-stack-size-section` |
+| Stack-usage report | `-stack-usage-file=<temporary-output>` |
+| Basic-block sections | `-basic-block-sections=all` or `-basic-block-sections=<temporary-list>` |
+| Basic-block address map | `-basic-block-address-map` |
+| Unique basic-block section names | `-unique-basic-block-section-names` |
+| Separate explicit named sections | `-separate-named-sections` |
+| Profile-guided static data partitioning | `-partition-static-data-sections` |
+| Machine-function splitting | `-function-splitting=all` or `-function-splitting=none` |
+| Loop alignment in bytes | `-align-loops=<bytes>` |
+| Call graph section | `-call-graph-section` |
+| Intel x86 assembly syntax | `-x86-asm-syntax=intel` |
+
+LLVM copies the basic-block list into a temporary input file. For
+`-fstack-usage`, the backend writes the report to its temporary output
+path. LLVM copies the report to the requested `.su` file after successful
+code generation. The Clang driver requests this report for native
+compilation. Default target settings can enable an option such as
+`-addrsig` even when the option was omitted on the Clang command line.
+
 For assembly output Clang also passes `-S`. For object output the program may
 write assembly, which LLVM's integrated assembler converts to an object, or
 write a relocatable ELF object for the target directly. Clang creates private
